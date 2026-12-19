@@ -122,15 +122,20 @@ def test_outside_preferred_window():
     assert result.status == "outside_preferred_window"
 
 
+
 def test_pre_dose_sample_route():
     last_dose = datetime(2026, 12, 18, 8, 0)
-    sample = datetime(2026, 12, 19, 8, 0)
+    next_dose = datetime(2026, 12, 19, 8, 0)
+    sample = datetime(2026, 12, 19, 7, 55)
 
     result = assess_sample_timing(
         last_dose,
         sample,
         sample_is_pre_dose=True,
+        next_dose_time=next_dose,
     )
 
-    assert result.status == "reported_pre_dose"
+    assert result.status == "pre_dose_pending_verification"
     assert result.pre_dose_sample_reported is True
+    assert result.requires_clinical_verification is True
+    assert result.within_preferred_window is False
