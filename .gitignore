@@ -27,3 +27,5 @@ Thumbs.db
 
 # Editor settings
 .vscode/
+
+.streamlit/secrets.toml
