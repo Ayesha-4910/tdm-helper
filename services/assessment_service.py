@@ -9,6 +9,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 from calculations.digoxin import assess_sample_timing
+from calculations.digoxin_rules import (
+    assess_hfref_concentration_provisional,
+)
 from utils.units import convert_digoxin_concentration_to_ng_ml
 from utils.validation import validate_adult_age
 
@@ -73,6 +76,7 @@ def build_digoxin_assessment(
     last_dose_time: datetime,
     sample_time: datetime,
     pre_dose_confirmed: bool = False,
+    next_dose_time: datetime | None = None,
     potassium: Any = None,
     magnesium: Any = None,
     magnesium_unit: str = "mmol/L",
@@ -132,6 +136,7 @@ def build_digoxin_assessment(
         last_dose_time=last_dose_time,
         sample_time=sample_time,
         sample_is_pre_dose=pre_dose_confirmed,
+        next_dose_time=next_dose_time,
     )
 
     # Normalize concentration to ng/mL.
@@ -139,6 +144,17 @@ def build_digoxin_assessment(
         convert_digoxin_concentration_to_ng_ml(
             concentration_value,
             concentration_unit,
+        )
+    )
+
+    # Provisional reference-range comparison.
+    # This is educational only and is not Pharmacy-approved.
+    concentration_assessment = (
+        assess_hfref_concentration_provisional(
+            concentration_ng_ml=normalized_concentration,
+            indication="HFrEF",
+            sample_status=timing.status,
+            pre_dose_verification_confirmed=pre_dose_confirmed,
         )
     )
 
@@ -227,9 +243,10 @@ def build_digoxin_assessment(
         "symptoms": selected_symptoms,
         "other_medications": other_medications.strip(),
 
-        "clinical_interpretation": (
-            "Not enabled: Pharmacy approval pending."
-        ),
+        "clinical_interpretation": concentration_assessment.status,
+        "clinical_interpretation_message": concentration_assessment.message,
+        "clinical_interpretation_source": concentration_assessment.source,
+        "clinical_interpretation_approval": "Pending Pharmacy approval",
 
         "dose_recommendation": "Not provided.",
 
