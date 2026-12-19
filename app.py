@@ -251,6 +251,15 @@ def render_assessment() -> None:
             ),
         )
 
+        next_dose_time_input = st.text_input(
+            "Next scheduled dose date and time",
+            placeholder="YYYY-MM-DD HH:MM",
+            help=(
+                "Required only when the pre-dose checkbox is selected. "
+                "Use 24-hour time, for example: 2026-12-20 08:00."
+            ),
+        )
+
         st.divider()
 
         # Concentration information
@@ -379,6 +388,27 @@ def render_assessment() -> None:
 
         try:
 
+            next_dose_datetime = None
+
+            if pre_dose_confirmed:
+
+                if not next_dose_time_input.strip():
+                    raise ValueError(
+                        "Enter the next scheduled dose date and time "
+                        "for pre-dose verification."
+                    )
+
+                try:
+                    next_dose_datetime = datetime.strptime(
+                        next_dose_time_input.strip(),
+                        "%Y-%m-%d %H:%M",
+                    )
+                except ValueError:
+                    raise ValueError(
+                        "Enter the next scheduled dose time "
+                        "in YYYY-MM-DD HH:MM format."
+                    ) from None
+
             result = build_digoxin_assessment(
                 patient_id=patient_id,
                 age=age,
@@ -389,6 +419,7 @@ def render_assessment() -> None:
                 last_dose_time=last_dose_datetime,
                 sample_time=sample_datetime,
                 pre_dose_confirmed=pre_dose_confirmed,
+                next_dose_time=next_dose_datetime,
                 potassium=potassium,
                 magnesium=magnesium,
                 magnesium_unit=magnesium_unit,
@@ -434,6 +465,14 @@ def render_assessment() -> None:
 
         st.divider()
         st.header("Assessment Results")
+        with st.expander("Debug: Values used in this assessment"):
+            st.write("Dose:", latest["dose_mg"], "mg")
+            st.write("Last dose time:", latest["last_dose_time"])
+            st.write("Sample time:", latest["sample_time"])
+            st.write(
+                "Calculated hours:",
+                latest["hours_since_last_dose"],
+            )
 
         st.caption(
             "These are data-validation and sample-timing "

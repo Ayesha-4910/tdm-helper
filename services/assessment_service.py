@@ -76,6 +76,7 @@ def build_digoxin_assessment(
     last_dose_time: datetime,
     sample_time: datetime,
     pre_dose_confirmed: bool = False,
+    next_dose_time: datetime | None = None,
     potassium: Any = None,
     magnesium: Any = None,
     magnesium_unit: str = "mmol/L",
@@ -135,6 +136,7 @@ def build_digoxin_assessment(
         last_dose_time=last_dose_time,
         sample_time=sample_time,
         sample_is_pre_dose=pre_dose_confirmed,
+        next_dose_time=next_dose_time,
     )
 
     # Normalize concentration to ng/mL.
