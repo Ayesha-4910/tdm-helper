@@ -9,6 +9,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 from calculations.digoxin import assess_sample_timing
+from calculations.digoxin_rules import (
+    assess_hfref_concentration_provisional,
+)
 from utils.units import convert_digoxin_concentration_to_ng_ml
 from utils.validation import validate_adult_age
 
@@ -142,6 +145,17 @@ def build_digoxin_assessment(
         )
     )
 
+    # Provisional reference-range comparison.
+    # This is educational only and is not Pharmacy-approved.
+    concentration_assessment = (
+        assess_hfref_concentration_provisional(
+            concentration_ng_ml=normalized_concentration,
+            indication="HFrEF",
+            sample_status=timing.status,
+            pre_dose_verification_confirmed=pre_dose_confirmed,
+        )
+    )
+
     # Validate units for contextual laboratory values.
     if magnesium_unit not in {"mmol/L", "mg/dL"}:
         raise ValueError("Select a supported magnesium unit.")
@@ -227,9 +241,10 @@ def build_digoxin_assessment(
         "symptoms": selected_symptoms,
         "other_medications": other_medications.strip(),
 
-        "clinical_interpretation": (
-            "Not enabled: Pharmacy approval pending."
-        ),
+        "clinical_interpretation": concentration_assessment.status,
+        "clinical_interpretation_message": concentration_assessment.message,
+        "clinical_interpretation_source": concentration_assessment.source,
+        "clinical_interpretation_approval": "Pending Pharmacy approval",
 
         "dose_recommendation": "Not provided.",
 

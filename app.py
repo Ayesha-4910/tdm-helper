@@ -473,14 +473,68 @@ def render_assessment() -> None:
 
         else:
 
-            st.warning(latest["timing_message"])
+            #st.warning(latest["timing_message"])
+
+            st.subheader("Provisional Concentration Comparison")
+
+        status = latest["clinical_interpretation"]
+
+        status_labels = {
+            "provisional_below_reference_target":
+                "Below proposed reference range",
+
+            "provisional_within_reference_target":
+                "Within proposed reference range",
+
+            "provisional_at_or_above_reference_upper_boundary":
+                "At or above proposed upper boundary",
+
+            "sampling_not_eligible":
+                "Comparison blocked — sample too early",
+
+            "pre_dose_verification_required":
+                "Pre-dose verification required",
+
+            "unsupported_indication":
+                "Unsupported clinical indication",
+        }
+
+        label = status_labels.get(
+            status,
+            "Comparison unavailable",
+        )
+
+        if status == "provisional_within_reference_target":
+            st.success(label)
+
+        elif status in {
+            "provisional_below_reference_target",
+            "provisional_at_or_above_reference_upper_boundary",
+        }:
+            st.warning(label)
+
+        else:
+            st.error(label)
+
+        st.write(latest["clinical_interpretation_message"])
+
+        st.info(
+            "Provisional educational comparison only. "
+            "Proposed HFrEF reference range: 0.5 to less "
+            "than 0.9 ng/mL. This rule is pending Pharmacy "
+            "approval and has not been clinically validated "
+            "for automated decision-making."
+        )
+
+        st.caption(
+            "Source: " + latest["clinical_interpretation_source"]
+        )
 
         st.warning(
-            "Clinical interpretation is not enabled. "
-            "The proposed HFrEF target and clinical rules "
-            "remain pending Pharmacy approval. "
-            "No toxicity diagnosis or dose recommendation "
-            "has been generated."
+            "This comparison does not diagnose Digoxin toxicity, "
+            "establish patient safety, or recommend a dose change. "
+            "Clinical assessment by a qualified healthcare "
+            "professional remains necessary."
         )
 
         with st.expander("View recorded clinical context"):
