@@ -82,8 +82,38 @@ class DigoxinAssessmentData:
 
     medical_history: Optional[str] = None
 
-    # Estimated renal function information
+    # Estimated renal function
     estimated_crcl_ml_min: Optional[float] = None
     crcl_formula: Optional[str] = None
     crcl_status: Optional[str] = None
     crcl_message: Optional[str] = None
+
+    # Heart failure severity input
+    moderate_to_severe_hf: Optional[bool] = None
+
+    # Digoxin clearance
+    digoxin_clearance_ml_min: Optional[float] = None
+    digoxin_clearance_l_hour: Optional[float] = None
+    non_renal_clearance_ml_min: Optional[float] = None
+    clearance_formula: Optional[str] = None
+    clearance_status: Optional[str] = None
+    clearance_message: Optional[str] = None
+
+    # Volume of distribution
+    volume_distribution_l: Optional[float] = None
+    volume_distribution_formula: Optional[str] = None
+    volume_distribution_status: Optional[str] = None
+    volume_distribution_message: Optional[str] = None
+
+    # Elimination and half-life
+    elimination_rate_constant_per_hour: Optional[float] = None
+    half_life_hours: Optional[float] = None
+
+    # Overall PK model status
+    pk_model_status: Optional[str] = None
+    pk_model_message: Optional[str] = None
+
+    # Formula documentation
+    pk_model_formulas: dict[str, str] = field(
+        default_factory=dict
+    )

@@ -54,7 +54,6 @@ if "latest_structured_assessment" not in st.session_state:
 if "assessment_error" not in st.session_state:
     st.session_state.assessment_error = None
 
-# New: AI interpretation session state.
 if "ai_interpretation" not in st.session_state:
     st.session_state.ai_interpretation = None
 
@@ -95,6 +94,44 @@ def datetime_json_serializer(value):
     )
 
 
+def display_pk_value(value, unit, decimal_places=2):
+    """Format an optional PK result for display."""
+    if value is None:
+        return "Not calculated"
+
+    try:
+        return f"{float(value):.{decimal_places}f} {unit}"
+    except (ValueError, TypeError):
+        return "Not calculated"
+
+
+def display_pk_section(
+    title,
+    value,
+    unit,
+    status,
+    formula=None,
+    message=None,
+):
+    """Display one PK result with its status and explanation."""
+
+    st.markdown(f"**{title}**")
+
+    st.metric(
+        label=title,
+        value=display_pk_value(value, unit),
+    )
+
+    if status:
+        st.caption(f"Status: {status.replace('_', ' ').title()}")
+
+    if formula:
+        st.caption(f"Formula: {formula}")
+
+    if message:
+        st.info(message)
+
+
 # ==================================================
 # 4. HOME PAGE
 # ==================================================
@@ -111,7 +148,8 @@ def render_home():
     st.write(
         "An educational prototype that organizes fictional "
         "patient information, validates Digoxin-related data, "
-        "calculates estimated renal function, checks sample timing, "
+        "calculates estimated renal function and educational "
+        "pharmacokinetic parameters, checks sample timing, "
         "and prepares assessment reports with AI-assisted "
         "explanations."
     )
@@ -137,8 +175,12 @@ def render_home():
         - Normalize supported Digoxin concentration units.
         - Calculate elapsed time between the last dose and sample.
         - Validate sample timing.
-        - Estimate creatinine clearance using Cockcroft–Gault
-          when the required information is available.
+        - Estimate creatinine clearance using Cockcroft–Gault.
+        - Calculate educational Digoxin clearance when the required
+          inputs are available.
+        - Calculate educational volume of distribution.
+        - Calculate elimination rate constant and half-life
+          when sufficient PK inputs are available.
         - Organize information into a structured assessment.
         - Generate an AI-assisted explanation of supplied findings.
         - Maintain fictional assessment history.
@@ -150,6 +192,7 @@ def render_home():
 
     st.markdown(
         """
+        - PK equations are educational and pending independent review.
         - Automated drug-interaction checking is not implemented.
         - Clinical concentration rules are not Pharmacy-approved.
         - AI interpretation is explanatory, not diagnostic.
@@ -174,10 +217,10 @@ def render_assessment():
     st.info(
         "This version collects and validates information, "
         "normalizes supported units, checks sample timing, "
-        "estimates creatinine clearance when sufficient "
-        "information is available, and generates an AI-assisted "
-        "explanation. Clinical diagnosis and dose recommendations "
-        "are not provided."
+        "estimates creatinine clearance, and calculates "
+        "educational pharmacokinetic parameters when sufficient "
+        "information is available. Clinical diagnosis and dose "
+        "recommendations are not provided."
     )
 
     # --------------------------------------------------
@@ -226,7 +269,7 @@ def render_assessment():
     )
 
     weight_enabled = st.checkbox(
-        "Enter patient weight for estimated CrCl",
+        "Enter patient weight for estimated CrCl and PK calculations",
         key="weight_enabled",
     )
 
@@ -257,6 +300,46 @@ def render_assessment():
         "weight directly and a traditional male/female factor. "
         "Weight selection and individual suitability have not "
         "been clinically validated."
+    )
+
+    # --------------------------------------------------
+    # HEART FAILURE SEVERITY FOR PK MODEL
+    # --------------------------------------------------
+
+    st.subheader("Heart Failure Severity")
+
+    hf_severity_choice = st.selectbox(
+        "Heart failure severity for the educational PK model",
+        [
+            "Not recorded / unknown",
+            "No moderate-to-severe heart failure reported",
+            "Moderate-to-severe heart failure reported",
+        ],
+        help=(
+            "This selection determines which non-renal clearance "
+            "value the educational model uses. Do not infer severity "
+            "from the HFrEF indication alone. Use only information "
+            "documented in the fictional case."
+        ),
+        key="hf_severity_choice",
+    )
+
+    if hf_severity_choice == "Not recorded / unknown":
+        moderate_to_severe_hf = None
+
+    elif (
+        hf_severity_choice
+        == "No moderate-to-severe heart failure reported"
+    ):
+        moderate_to_severe_hf = False
+
+    else:
+        moderate_to_severe_hf = True
+
+    st.caption(
+        "Unknown severity means that Digoxin clearance will not "
+        "be calculated by the current model. This avoids assuming "
+        "a severity category from HFrEF alone."
     )
 
     st.divider()
@@ -720,6 +803,9 @@ def render_assessment():
                 weight_kg=submitted_weight,
                 sex_for_cockcroft_gault=submitted_sex,
 
+                # Explicit HF severity for PK calculations.
+                moderate_to_severe_hf=moderate_to_severe_hf,
+
                 frequency=frequency,
                 concentration=concentration,
                 concentration_unit=concentration_unit,
@@ -746,6 +832,7 @@ def render_assessment():
             )
 
             result["dosage_form"] = dosage_form
+            result["hf_severity_choice"] = hf_severity_choice
 
             # ------------------------------------------
             # BUILD STRUCTURED ASSESSMENT
@@ -853,6 +940,9 @@ def render_assessment():
                 ),
                 "symptom_onset": structured.clinical_observations.symptom_onset,
                 "medical_history": structured.medical_history,
+
+                "moderate_to_severe_hf": moderate_to_severe_hf,
+                "hf_severity_choice": hf_severity_choice,
             })
 
             # ------------------------------------------
@@ -941,8 +1031,8 @@ def render_assessment():
         st.header("Assessment Results")
 
         st.caption(
-            "These are data-validation and sample-timing results "
-            "plus an estimated renal-function calculation. "
+            "These are data-validation, sample-timing, estimated "
+            "renal-function, and educational PK calculation results. "
             "They are not a clinical diagnosis or treatment decision."
         )
 
@@ -983,6 +1073,8 @@ def render_assessment():
         # ESTIMATED RENAL FUNCTION
         # --------------------------------------------------
 
+        st.divider()
+
         st.subheader("Estimated Renal Function")
 
         crcl_value = latest.get("estimated_crcl_ml_min")
@@ -996,7 +1088,7 @@ def render_assessment():
 
             crcl_col1.metric(
                 "Estimated CrCl",
-                f"{float(crcl_value):.2f} mL/min",
+                display_pk_value(crcl_value, "mL/min"),
             )
 
             crcl_col2.metric(
@@ -1033,6 +1125,160 @@ def render_assessment():
             "require qualified Pharmacy review. This value must "
             "not be used independently to select or change a dose."
         )
+
+        # --------------------------------------------------
+        # EDUCATIONAL PHARMACOKINETIC CALCULATIONS
+        # --------------------------------------------------
+
+        st.divider()
+
+        st.header("Educational Pharmacokinetic Calculations")
+
+        st.warning(
+            "These PK calculations use educational equations "
+            "that are pending independent Pharmacy and clinical "
+            "review. Their outputs are not validated clinical "
+            "parameters and must not be used to make dosing "
+            "or treatment decisions."
+        )
+
+        st.write(
+            "**Heart failure severity selected:** "
+            f"{latest.get('hf_severity_choice', 'Not recorded / unknown')}"
+        )
+
+        pk_status = latest.get("pk_model_status")
+        pk_message = latest.get("pk_model_message")
+
+        if pk_status:
+            st.caption(
+                f"Overall PK model status: "
+                f"{pk_status.replace('_', ' ').title()}"
+            )
+
+        if pk_message:
+            st.info(pk_message)
+
+        # Digoxin clearance
+        st.subheader("1. Digoxin Clearance")
+
+        cl_col1, cl_col2 = st.columns(2)
+
+        with cl_col1:
+
+            cl_ml_min = latest.get("digoxin_clearance_ml_min")
+
+            st.metric(
+                "Digoxin clearance",
+                display_pk_value(cl_ml_min, "mL/min"),
+            )
+
+        with cl_col2:
+
+            cl_l_hour = latest.get("digoxin_clearance_l_hour")
+
+            st.metric(
+                "Digoxin clearance",
+                display_pk_value(cl_l_hour, "L/hour"),
+            )
+
+        cl_status = latest.get("clearance_status")
+        cl_formula = latest.get("clearance_formula")
+        cl_message = latest.get("clearance_message")
+
+        if cl_status:
+            st.caption(
+                f"Status: {cl_status.replace('_', ' ').title()}"
+            )
+
+        if cl_formula:
+            st.caption(f"Formula: {cl_formula}")
+
+        non_renal_cl = latest.get("non_renal_clearance_ml_min")
+
+        if non_renal_cl is not None:
+            st.write(
+                "**Non-renal clearance value used:** "
+                f"{display_pk_value(non_renal_cl, 'mL/min')}"
+            )
+
+        if cl_message:
+            st.info(cl_message)
+
+        # Volume of distribution
+        st.subheader("2. Volume of Distribution")
+
+        vd_value = latest.get("volume_distribution_l")
+
+        st.metric(
+            "Estimated educational Vd",
+            display_pk_value(vd_value, "L"),
+        )
+
+        vd_status = latest.get("volume_distribution_status")
+        vd_formula = latest.get("volume_distribution_formula")
+        vd_message = latest.get("volume_distribution_message")
+
+        if vd_status:
+            st.caption(
+                f"Status: {vd_status.replace('_', ' ').title()}"
+            )
+
+        if vd_formula:
+            st.caption(f"Formula: {vd_formula}")
+
+        if vd_message:
+            st.info(vd_message)
+
+        # Elimination rate constant
+        st.subheader("3. Elimination Rate Constant")
+
+        elimination_rate = latest.get(
+            "elimination_rate_constant_per_hour"
+        )
+
+        st.metric(
+            "Elimination rate constant (k)",
+            display_pk_value(elimination_rate, "h⁻¹", 4),
+        )
+
+        # Half-life
+        st.subheader("4. Elimination Half-Life")
+
+        half_life = latest.get("half_life_hours")
+
+        st.metric(
+            "Estimated educational half-life",
+            display_pk_value(half_life, "hours"),
+        )
+
+        st.caption(
+            "The elimination rate constant and half-life are "
+            "calculated only when the required clearance and "
+            "volume-of-distribution values are available."
+        )
+
+        with st.expander("View PK calculation inputs and statuses"):
+
+            pk_details = {
+                "Estimated CrCl (mL/min)": crcl_value,
+                "Heart failure severity input": moderate_to_severe_hf
+                if False else latest.get("moderate_to_severe_hf"),
+                "Non-renal clearance (mL/min)": non_renal_cl,
+                "Digoxin clearance (mL/min)": cl_ml_min,
+                "Digoxin clearance (L/hour)": cl_l_hour,
+                "Clearance formula": cl_formula,
+                "Clearance status": cl_status,
+                "Volume of distribution (L)": vd_value,
+                "Volume of distribution formula": vd_formula,
+                "Volume of distribution status": vd_status,
+                "Elimination rate constant (h^-1)": elimination_rate,
+                "Half-life (hours)": half_life,
+                "Overall PK model status": pk_status,
+                "Overall PK model message": pk_message,
+            }
+
+            st.json(pk_details)
 
         # --------------------------------------------------
         # GROQ AI INTERPRETATION
@@ -1093,6 +1339,8 @@ def render_assessment():
                     latest.get("sex_for_cockcroft_gault"),
                 "Indication": latest["indication"],
                 "Route": latest["route"],
+                "Heart failure severity":
+                    latest.get("hf_severity_choice"),
                 "Entered dose": (
                     latest["dose_input"]
                     + " "
@@ -1269,6 +1517,9 @@ def render_scope():
         - Supported concentration unit normalization.
         - Sample timing validation.
         - Estimated creatinine clearance using Cockcroft–Gault.
+        - Educational Digoxin clearance calculation.
+        - Educational volume-of-distribution calculation.
+        - Educational elimination rate constant and half-life.
         - Structured assessment data.
         - AI-assisted explanation of supplied assessment findings.
         - Assessment report generation.
@@ -1293,8 +1544,10 @@ def render_scope():
         "The CrCl calculation is an educational estimate. "
         "The current implementation uses entered body weight "
         "directly and has not been clinically validated. "
-        "Clinical rules and any future dose-related functionality "
-        "require qualified Pharmacy and clinical review. "
+        "The additional Digoxin PK equations are also educational "
+        "and pending independent Pharmacy and clinical review. "
+        "No calculated value should be used independently to "
+        "select, change, hold, or restart a Digoxin dose. "
         "This prototype must not be used to guide real patient treatment."
     )
 
