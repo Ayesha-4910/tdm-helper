@@ -24,6 +24,10 @@ from calculations.digoxin_rules import (
 )
 from calculations.pharmacokinetics import (
     calculate_creatinine_clearance,
+    calculate_digoxin_clearance,
+    calculate_digoxin_volume_distribution,
+    calculate_elimination_rate_constant,
+    calculate_half_life,
 )
 from utils.units import convert_digoxin_concentration_to_ng_ml
 from utils.validation import validate_adult_age
@@ -51,8 +55,6 @@ ALLOWED_MAGNESIUM_UNITS = {"mmol/L", "mg/dL"}
 ALLOWED_CREATININE_UNITS = {"mg/dL", "µmol/L"}
 ALLOWED_CALCIUM_UNITS = {"mmol/L", "mg/dL"}
 
-# Conversion:
-# 88.4 micromol/L = 1 mg/dL
 CREATININE_UMOL_PER_MG_DL = Decimal("88.4")
 
 
@@ -182,12 +184,7 @@ def calculate_assessment_crcl(
     creatinine_value: Decimal | None,
     creatinine_unit: str,
 ) -> dict[str, Any]:
-    """
-    Calculate estimated CrCl only when all required inputs exist.
-
-    This is an estimated value using Cockcroft-Gault.
-    It is not a measured renal function result or a clinical decision.
-    """
+    """Calculate estimated CrCl when all required inputs exist."""
 
     if (
         weight_kg is None
@@ -219,9 +216,7 @@ def calculate_assessment_crcl(
 
     return {
         "estimated_crcl_ml_min": result.value_ml_min,
-        "creatinine_mg_dl_for_crcl": str(
-            creatinine_mg_dl
-        ),
+        "creatinine_mg_dl_for_crcl": str(creatinine_mg_dl),
         "crcl_formula": result.formula_used,
         "crcl_status": "Calculated - estimated value",
         "crcl_message": (
@@ -230,6 +225,158 @@ def calculate_assessment_crcl(
             "require Pharmacy review."
         ),
     }
+
+
+def calculate_assessment_pk(
+    *,
+    crcl_ml_min: float | None,
+    weight_kg: Decimal | None,
+    moderate_to_severe_hf: bool | None,
+) -> dict[str, Any]:
+    """
+    Calculate available Digoxin PK model parameters.
+
+    Vd requires CrCl and weight.
+    Clearance requires CrCl and an explicitly reported HF severity.
+    k and half-life require both clearance and Vd.
+
+    These are educational model calculations pending review.
+    """
+
+    result = {
+        "moderate_to_severe_hf": moderate_to_severe_hf,
+
+        "digoxin_clearance_ml_min": None,
+        "digoxin_clearance_l_hour": None,
+        "non_renal_clearance_ml_min": None,
+        "clearance_formula": (
+            "CL = (1.303 x CrCl) + CLnr"
+        ),
+        "clearance_status": "Not calculated",
+        "clearance_message": None,
+
+        "volume_distribution_l": None,
+        "volume_distribution_formula": (
+            "Vd = [226 + (298 x CrCl)/(29.1 + CrCl)] "
+            "x (Weight/70)"
+        ),
+        "volume_distribution_status": "Not calculated",
+        "volume_distribution_message": None,
+
+        "elimination_rate_constant_per_hour": None,
+        "half_life_hours": None,
+        "pk_model_status": "Incomplete",
+        "pk_model_message": None,
+    }
+
+    if crcl_ml_min is None:
+        result["clearance_message"] = (
+            "Clearance requires an estimated CrCl."
+        )
+        result["volume_distribution_message"] = (
+            "Volume of distribution requires an estimated CrCl."
+        )
+        result["pk_model_message"] = (
+            "PK calculations require an estimated CrCl."
+        )
+        return result
+
+    # Vd can be calculated independently of HF severity.
+    if weight_kg is not None:
+        vd_result = calculate_digoxin_volume_distribution(
+            crcl_ml_min=crcl_ml_min,
+            weight_kg=float(weight_kg),
+        )
+
+        result["volume_distribution_l"] = (
+            vd_result.volume_distribution_l
+        )
+        result["volume_distribution_status"] = (
+            "Calculated - educational model pending review"
+        )
+        result["volume_distribution_message"] = (
+            "Calculated using the supplied educational Vd equation. "
+            "Clinical applicability requires independent review."
+        )
+    else:
+        result["volume_distribution_message"] = (
+            "Volume of distribution requires patient weight."
+        )
+
+    # Do not guess the non-renal clearance selection.
+    if moderate_to_severe_hf is None:
+        result["clearance_message"] = (
+            "Clearance was not calculated because HF severity "
+            "was not explicitly provided. The model requires "
+            "a choice between its two non-renal clearance values."
+        )
+    else:
+        clearance_result = calculate_digoxin_clearance(
+            crcl_ml_min=crcl_ml_min,
+            moderate_to_severe_hf=moderate_to_severe_hf,
+        )
+
+        result["digoxin_clearance_ml_min"] = (
+            clearance_result.clearance_ml_min
+        )
+        result["digoxin_clearance_l_hour"] = (
+            clearance_result.clearance_l_hour
+        )
+        result["non_renal_clearance_ml_min"] = (
+            clearance_result.non_renal_clearance_ml_min
+        )
+        result["clearance_status"] = (
+            "Calculated - educational model pending review"
+        )
+        result["clearance_message"] = (
+            "Calculated using the supplied educational clearance "
+            "equation. Clinical applicability requires independent review."
+        )
+
+    # k and half-life need both CL and Vd.
+    if (
+        result["digoxin_clearance_l_hour"] is not None
+        and result["volume_distribution_l"] is not None
+    ):
+        k = calculate_elimination_rate_constant(
+            clearance_l_per_hour=(
+                result["digoxin_clearance_l_hour"]
+            ),
+            volume_distribution_l=(
+                result["volume_distribution_l"]
+            ),
+        )
+
+        half_life = calculate_half_life(k)
+
+        result["elimination_rate_constant_per_hour"] = k
+        result["half_life_hours"] = half_life
+        result["pk_model_status"] = (
+            "Calculated - educational model pending review"
+        )
+        result["pk_model_message"] = (
+            "Clearance, volume of distribution, elimination rate "
+            "constant and half-life were calculated using the "
+            "supplied educational equations. These outputs are "
+            "not independently validated clinical predictions."
+        )
+    else:
+        missing = []
+
+        if result["digoxin_clearance_l_hour"] is None:
+            missing.append("Digoxin clearance")
+
+        if result["volume_distribution_l"] is None:
+            missing.append("volume of distribution")
+
+        result["pk_model_status"] = "Partially calculated"
+        result["pk_model_message"] = (
+            "Elimination rate constant and half-life were not "
+            "calculated because the following inputs/results "
+            "are unavailable: " + ", ".join(missing) + "."
+        )
+
+    return result
 
 
 def build_digoxin_assessment(
@@ -268,23 +415,11 @@ def build_digoxin_assessment(
     symptom_severity: str | None = None,
     symptom_onset: str | None = None,
     medical_history: str | None = None,
+    moderate_to_severe_hf: bool | None = None,
 ) -> dict[str, Any]:
-    """
-    Validate and prepare a Digoxin assessment.
+    """Validate and prepare a non-prescriptive Digoxin assessment."""
 
-    The service validates data quality, normalizes concentration
-    units, checks sample timing, and calculates estimated CrCl
-    when all required inputs are available.
-
-    It does not diagnose toxicity or recommend a dose.
-
-    dose_mg is the normalized dose in mg.
-    dose_input and dose_unit preserve the original user entry.
-    """
-
-    # --------------------------------------------------
     # PATIENT INFORMATION
-    # --------------------------------------------------
 
     if not isinstance(patient_id, str):
         raise ValueError("Enter a fictional patient ID.")
@@ -319,17 +454,19 @@ def build_digoxin_assessment(
     else:
         raise ValueError("Select a supported sex value.")
 
-    # --------------------------------------------------
+    if moderate_to_severe_hf is not None and not isinstance(
+        moderate_to_severe_hf, bool
+    ):
+        raise ValueError(
+            "HF severity must be True, False, or None."
+        )
+
     # MEDICATION INFORMATION
-    # --------------------------------------------------
 
     if dose_unit not in ALLOWED_DOSE_UNITS:
         raise ValueError("Select a supported dose unit.")
 
-    dose_value = positive_decimal(
-        dose_mg,
-        "Digoxin dose",
-    )
+    dose_value = positive_decimal(dose_mg, "Digoxin dose")
 
     if dose_input is None:
         original_dose = dose_value
@@ -374,9 +511,7 @@ def build_digoxin_assessment(
         200,
     )
 
-    # --------------------------------------------------
     # SAMPLE TIMING
-    # --------------------------------------------------
 
     concentration_value = positive_decimal(
         concentration,
@@ -420,11 +555,7 @@ def build_digoxin_assessment(
         )
     )
 
-    # --------------------------------------------------
     # PROVISIONAL CONCENTRATION COMPARISON
-    # --------------------------------------------------
-    # Educational only. Not Pharmacy-approved.
-    # This is not a diagnosis or a dose recommendation.
 
     concentration_assessment = (
         assess_hfref_concentration_provisional(
@@ -435,9 +566,7 @@ def build_digoxin_assessment(
         )
     )
 
-    # --------------------------------------------------
     # LABORATORY INFORMATION
-    # --------------------------------------------------
 
     if magnesium_unit not in ALLOWED_MAGNESIUM_UNITS:
         raise ValueError("Select a supported magnesium unit.")
@@ -478,9 +607,7 @@ def build_digoxin_assessment(
         "laboratory collection date",
     )
 
-    # --------------------------------------------------
     # ESTIMATED CREATININE CLEARANCE
-    # --------------------------------------------------
 
     crcl_assessment = calculate_assessment_crcl(
         age_years=validated_age,
@@ -490,9 +617,17 @@ def build_digoxin_assessment(
         creatinine_unit=creatinine_unit,
     )
 
-    # --------------------------------------------------
+    # DIGOXIN PHARMACOKINETIC MODEL
+
+    pk_assessment = calculate_assessment_pk(
+        crcl_ml_min=crcl_assessment[
+            "estimated_crcl_ml_min"
+        ],
+        weight_kg=validated_weight,
+        moderate_to_severe_hf=moderate_to_severe_hf,
+    )
+
     # CLINICAL OBSERVATIONS
-    # --------------------------------------------------
 
     selected_symptoms = list(symptoms or [])
 
@@ -543,9 +678,7 @@ def build_digoxin_assessment(
         200,
     )
 
-    # --------------------------------------------------
     # MEDICAL HISTORY AND OTHER MEDICATIONS
-    # --------------------------------------------------
 
     if not isinstance(other_medications, str):
         raise ValueError(
@@ -564,9 +697,7 @@ def build_digoxin_assessment(
         2000,
     )
 
-    # --------------------------------------------------
     # RETURN VALIDATED ASSESSMENT
-    # --------------------------------------------------
 
     return {
         "patient_id": patient_id,
@@ -637,8 +768,8 @@ def build_digoxin_assessment(
             else None
         ),
 
-        # Estimated CrCl results
         **crcl_assessment,
+        **pk_assessment,
 
         "heart_rate": (
             str(validated_heart_rate)
@@ -676,11 +807,7 @@ def build_digoxin_assessment(
 def build_structured_assessment(
     assessment: dict[str, Any],
 ) -> DigoxinAssessmentData:
-    """
-    Convert a validated assessment dictionary into structured data.
-
-    Optional fields remain None when they were not provided.
-    """
+    """Convert a validated assessment dictionary into structured data."""
 
     patient = PatientInfo(
         patient_id=assessment["patient_id"],
@@ -781,12 +908,9 @@ def build_structured_assessment(
 
     if medication_notes.strip():
         other_medications.append(
-            MedicationRecord(
-                name=medication_notes.strip()
-            )
+            MedicationRecord(name=medication_notes.strip())
         )
 
-    
     return DigoxinAssessmentData(
         patient=patient,
         medication=medication,
@@ -804,5 +928,41 @@ def build_structured_assessment(
         crcl_formula=assessment.get("crcl_formula"),
         crcl_status=assessment.get("crcl_status"),
         crcl_message=assessment.get("crcl_message"),
-    )
 
+        moderate_to_severe_hf=assessment.get(
+            "moderate_to_severe_hf"
+        ),
+
+        digoxin_clearance_ml_min=assessment.get(
+            "digoxin_clearance_ml_min"
+        ),
+        digoxin_clearance_l_hour=assessment.get(
+            "digoxin_clearance_l_hour"
+        ),
+        non_renal_clearance_ml_min=assessment.get(
+            "non_renal_clearance_ml_min"
+        ),
+        clearance_formula=assessment.get("clearance_formula"),
+        clearance_status=assessment.get("clearance_status"),
+        clearance_message=assessment.get("clearance_message"),
+
+        volume_distribution_l=assessment.get(
+            "volume_distribution_l"
+        ),
+        volume_distribution_formula=assessment.get(
+            "volume_distribution_formula"
+        ),
+        volume_distribution_status=assessment.get(
+            "volume_distribution_status"
+        ),
+        volume_distribution_message=assessment.get(
+            "volume_distribution_message"
+        ),
+
+        elimination_rate_constant_per_hour=assessment.get(
+            "elimination_rate_constant_per_hour"
+        ),
+        half_life_hours=assessment.get("half_life_hours"),
+        pk_model_status=assessment.get("pk_model_status"),
+        pk_model_message=assessment.get("pk_model_message"),
+    )
